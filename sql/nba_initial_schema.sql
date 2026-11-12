@@ -112,4 +112,4 @@ CREATE TABLE player_game_stats(
 );
 
 -- Index for individual player's game history
-CREATE INDEX player_game_stats_game_id_idx ON player_game_stats(player_id);
+CREATE INDEX player_game_stats_player_id_idx ON player_game_stats(player_id);
