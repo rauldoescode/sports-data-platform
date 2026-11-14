@@ -1,13 +1,11 @@
-from src.ingest.teams import ingest_teams
-from src.ingest.players import ingest_players
-from src.ingest.games import ingest_games
-from src.ingest.player_game_stats import ingest_player_game_stats
+from src.ingest.teams import (extract_teams, load_raw_team_data, transform_teams, load_teams, run_teams_pipeline)
+
+from src.shared.logging_config import setup_logging
 
 def main():
-    ingest_teams()
-    # ingest_players()
-    # ingest_games()
-    # ingest_player_game_stats()
+    # Run the teams' pipeline
+    run_teams_pipeline()
 
 if __name__ == '__main__':
+    setup_logging()
     main()
