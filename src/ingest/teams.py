@@ -1,4 +1,5 @@
 import logging
+import time
 
 from pathlib import Path
 
@@ -35,16 +36,47 @@ def get_team_details(team_id):
 
 def extract_teams():
     """Extract team data from the NBA API and save it to JSON files."""
+
+    logger.info("Starting NBA teams extraction")
+
     nba_teams = get_teams()
+    if not nba_teams:
+        raise ValueError("NBA static teams data is empty.")
 
     # Save the list of teams to a JSON file
     save_raw_json(nba_teams, 'data/raw/nba/teams/teams_static.json')
 
     # Iterate over each team and get details, then save the details to a JSON file
-    for team in nba_teams:
+    for index, team in enumerate(nba_teams, start=1):
         team_id = team['id']
-        details = get_team_details(team_id)
-        save_raw_json(details, f'data/raw/nba/team_details/{team_id}.json')
+
+        try:
+            details = get_team_details(team_id)
+
+            save_raw_json(
+                details,
+                f'data/raw/nba/team_details/{team_id}.json'
+            )
+
+            logger.info(
+                "Saved team %s (%d/%d)",
+                team_id,
+                index,
+                len(nba_teams)
+            )
+
+        except Exception:
+            logger.exception(
+                "Failed to extract team %s",
+                team_id
+            )
+            raise
+
+        # Avoid sending requests too rapidly
+        if index < len(nba_teams):
+            time.sleep(1)
+
+    logger.info("NBA teams extraction completed")
 
 def load_raw_team_data():
     """
@@ -130,6 +162,7 @@ def load_teams(transformed_teams, conn=None):
     Insert or update NBA teams in the database.
 
     :param transformed_teams: List of transformed team dictionaries
+    :param conn: Optional database connection object
     :return: None
     """
 

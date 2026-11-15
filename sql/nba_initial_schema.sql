@@ -1,6 +1,6 @@
 -- NBA relational schema v1
 
-CREATE TABLE teams(
+CREATE TABLE IF NOT EXISTS teams(
     team_id INT PRIMARY KEY,
     name VARCHAR(50) NOT NULL,
     abbreviation VARCHAR(3) NOT NULL,
@@ -9,7 +9,7 @@ CREATE TABLE teams(
     arena VARCHAR(100)
 );
 
-CREATE TABLE players(
+CREATE TABLE IF NOT EXISTS players(
     player_id INT PRIMARY KEY,
     first_name VARCHAR(50) NOT NULL,
     last_name VARCHAR(80) NOT NULL,
@@ -26,7 +26,7 @@ CREATE TABLE players(
     CHECK (draft_year > 0 AND draft_round > 0 AND draft_pick > 0)
 );
 
-CREATE TABLE games(
+CREATE TABLE IF NOT EXISTS games(
     game_id VARCHAR(10) PRIMARY KEY, -- a varchar because of leading zeroes
     game_date DATE NOT NULL,
     season VARCHAR(7) NOT NULL, -- e.g., 2018-19
@@ -43,7 +43,7 @@ CREATE TABLE games(
     CHECK (home_score >= 0 AND away_score >= 0)
 );
 
-CREATE TABLE player_game_stats(
+CREATE TABLE IF NOT EXISTS player_game_stats(
     game_id VARCHAR(10) NOT NULL,
     player_id INT NOT NULL,
     team_id INT NOT NULL,
