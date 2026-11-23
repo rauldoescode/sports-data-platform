@@ -24,6 +24,10 @@ data warehouse to support sports analytics and data science applications.
 
 ## Setup
 
+To help get started, follow these steps to set up the development environment. Specifically,
+you'll start with creating a virtual environment, configuring environment variables, starting PostgreSQL,
+initializing the development database schema, and fetching and loading team data from the NBA API.
+
 ### 1. Create a virtual environment and install dependencies
 
 After cloning the repository, run the following commands to create a virtual environment and install dependencies:
@@ -56,23 +60,25 @@ docker compose exec -T postgres sh -c \
   < sql/nba_initial_schema.sql
 ```
 
-### 5. Fetch and load data
+### 5. Run the teams' ingestion pipeline
 
-To fetch and load data from the NBA API, run the following command:
+To fetch missing team data from the NBA API and load it onto disk, run the following command:
 
 ```bash
 python -m src.ingest.run --fetch
 ```
 
-**Note:** The `--fetch` flag will overwrite existing data.
+**Note:** The `--fetch` flag fetches missing data from the NBA API. More details on command line arguments can be found
+in the **Command Line Interface** section of the README.
 
-To load data from the JSON files already on disk, run the following command:
+**(Optional)** To load team data from the JSON files already on disk, run the following command:
 
 ```bash
 python -m src.ingest.run
 ```
 
-**Note:** Use this command only if you've already fetched and persisted data.
+**Note:** Use this command only if you've already fetched and persisted data. Although it doesn't hurt to use it,
+it's not necessary to run the pipeline again due to idempotency from running the previous command.
 
 ### 6. Verify unit tests
 
@@ -161,6 +167,66 @@ python -m pytest -v
 ```
 
 Runs unit and integration tests together, assuming all database-dependent tests use the test database.
+
+---
+
+## Command Line Interface
+
+In this section, you'll learn how to use the command line interface (CLI) to interact with the SportsPulse project.
+There are two pipelines that you can run:
+
+### 1. Teams Ingestion Pipeline
+
+If you want to fetch and load missing team data from the NBA API, run the following command:
+
+```bash
+python -m src.ingest.run --fetch
+'or'
+python -m src.ingest.run --pipeline teams --fetch
+```
+
+**Note:** The default pipeline is `teams`, thus you can omit the `--pipeline` flag.
+
+If you've already fetched and persisted team data but want to load it again with cached data,
+run the following command:
+
+```bash
+python -m src.ingest.run
+```
+
+**Note:** Use this command only if you've already fetched and persisted data, as it'll pull data
+from disk and skip the API call. This command is not necessary if you've already executed the previous command
+since it'll do practically nothing thanks to idempotency.
+
+### 2. Players Ingestion Pipeline
+
+If you want to fetch and load missing player data from the NBA API, run the following command:
+
+```bash
+python -m src.ingest.run --player-id 2544 --fetch
+```
+
+**Note:** The `--player-id` flag is required to fetch player data from the NBA API. You can repeat the
+`--player-id` flag to fetch multiple players.
+
+If you've already fetched and persisted player data but want to load it again with cached data,
+run the following command:
+
+```bash
+python -m src.ingest.run --player-id 2544
+```
+
+**Note:** Use this command only if you've already fetched and persisted data, but also note that it isn't necessary
+to run this command if you've already executed the previous command since it'll do practically nothing thanks to
+idempotency.
+
+If you want to refetch and re-load player data from the NBA API to update their information, run the following command:
+
+```bash
+python -m src.ingest.run --player-id 2544 --fetch --refresh
+```
+
+**Note:** The `--fetch` flag is required to make the `--refresh` flag work.
 
 ---
 

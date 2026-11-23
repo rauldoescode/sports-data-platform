@@ -1,8 +1,6 @@
 import logging
 import time
 
-from pathlib import Path
-
 from nba_api.stats.static import teams
 from nba_api.stats.endpoints import teamdetails
 
