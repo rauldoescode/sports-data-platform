@@ -4,6 +4,7 @@ from src.ingest.teams import run_teams_pipeline
 from src.ingest.players import run_players_pipeline
 from src.shared.logging_config import setup_logging
 
+
 def main():
     # Parse command-line arguments
     parser = argparse.ArgumentParser(
@@ -66,6 +67,7 @@ def main():
             fetch_new_data=args.fetch,
             refresh=args.refresh
         )
+
 
 if __name__ == '__main__':
     main()

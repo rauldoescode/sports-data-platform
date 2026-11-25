@@ -15,6 +15,7 @@ PLAYER_DETAILS_DIR = PROJECT_ROOT / 'data/raw/nba/player_details'
 # Set up logging
 logger = logging.getLogger(__name__)
 
+
 def get_players():
     """
     Retrieve a list of all players in the NBA.
@@ -24,6 +25,7 @@ def get_players():
     :return: List of dictionaries containing player information
     """
     return players.get_players()
+
 
 def get_player_details(player_id):
     """
@@ -35,6 +37,7 @@ def get_player_details(player_id):
     :return: Dictionary containing player details
     """
     return commonplayerinfo.CommonPlayerInfo(player_id=player_id, timeout=30).get_dict()
+
 
 def extract_players(player_ids, refresh=False):
     """
@@ -107,6 +110,7 @@ def extract_players(player_ids, refresh=False):
         fetched_count
     )
 
+
 def load_raw_player_data(player_ids):
     """
     Read the raw player data from the JSON files.
@@ -146,6 +150,7 @@ def load_raw_player_data(player_ids):
         player_details[player_id] = read_raw_json(filepath)
 
     return selected_players, player_details
+
 
 def transform_players(static_players, player_details):
     """
@@ -258,6 +263,7 @@ def transform_players(static_players, player_details):
 
     return transformed_players
 
+
 def parse_optional_int(value):
     """
     Parse an optional integer value.
@@ -271,6 +277,7 @@ def parse_optional_int(value):
         return None
 
     return int(value)
+
 
 def load_players(transformed_players, conn=None):
     """
@@ -341,6 +348,7 @@ def load_players(transformed_players, conn=None):
         with conn.cursor() as cursor:
             cursor.executemany(query, query_params)
 
+
 def run_players_pipeline(player_ids, fetch_new_data=False, refresh=False):
     """
     Run the complete player processing pipeline.
@@ -385,13 +393,3 @@ def run_players_pipeline(player_ids, fetch_new_data=False, refresh=False):
         raise
 
     logger.info("NBA players pipeline completed successfully.")
-
-if __name__ == "__main__":
-    print(players.find_players_by_first_name("Deni"))
-    print(get_player_details(1630166))
-
-    print(players.find_players_by_last_name("Reaves"))
-    print(get_player_details(1630559)) # Undrafted players get "Undrafted" in their draft fields
-
-    print(players.find_players_by_last_name("Clingan"))
-    print(get_player_details(1642270))

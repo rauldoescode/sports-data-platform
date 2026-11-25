@@ -1,6 +1,7 @@
 import pytest
 from src.ingest.players import transform_players
 
+
 def test_transform_players():
     static_players = [
         {
@@ -30,6 +31,7 @@ def test_transform_players():
     assert result[0]['last_name'] == 'Doe'
     assert result[0]['country'] == 'Test Country'
 
+
 def test_undrafted_player():
     static_players = [
         {
@@ -57,6 +59,7 @@ def test_undrafted_player():
     assert result[0]['draft_round'] is None
     assert result[0]['draft_pick'] is None
 
+
 def test_mismatched_player_ids():
     static_players = [
         {
@@ -80,6 +83,7 @@ def test_mismatched_player_ids():
 
     with pytest.raises(ValueError, match="Player ID mismatch"):
         transform_players(static_players, player_details)
+
 
 def test_missing_player_fields():
     static_players = [
@@ -114,6 +118,7 @@ def test_missing_player_fields():
     assert result[0]['draft_round'] is None
     assert result[0]['draft_pick'] is None
 
+
 def test_duplicate_player_ids():
     static_players = [
         {
@@ -143,6 +148,7 @@ def test_duplicate_player_ids():
     with pytest.raises(ValueError, match="Duplicate player ID"):
         transform_players(static_players, player_details)
 
+
 def test_common_player_info_not_found():
     static_players = [
         {
@@ -160,6 +166,7 @@ def test_common_player_info_not_found():
 
     with pytest.raises(ValueError, match="CommonPlayerInfo not found"):
         transform_players(static_players, player_details)
+
 
 def test_empty_common_player_info():
     static_players = [

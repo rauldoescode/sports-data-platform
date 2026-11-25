@@ -1,6 +1,7 @@
 import pytest
 from src.ingest.teams import transform_teams
 
+
 def test_transform_teams():
     static_teams = [
         {
@@ -30,6 +31,7 @@ def test_transform_teams():
     assert result[0]['team_id'] == 123
     assert result[0]['arena'] == "Test Arena"
 
+
 def test_mismatched_team_ids():
     static_teams = [
         {
@@ -56,6 +58,7 @@ def test_mismatched_team_ids():
     # Expect ValueError because the team ID in the static data does not match the team ID in team details
     with pytest.raises(ValueError, match="Team ID mismatch"):
         transform_teams(static_teams, team_details)
+
 
 def test_missing_arena():
     static_teams = [
@@ -112,6 +115,7 @@ def test_missing_arena():
 
     result_arena_zero = transform_teams(static_teams, team_details_arena_zero)
     assert result_arena_zero[0]['arena'] is None
+
 
 def test_duplicate_team_ids_rejected():
     static_teams = [

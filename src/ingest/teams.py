@@ -11,6 +11,7 @@ from src.shared.raw_storage import (save_raw_json, read_raw_json)
 # Set up logging
 logger = logging.getLogger(__name__)
 
+
 def get_teams():
     """
     Retrieve a list of all teams in the NBA.
@@ -20,6 +21,7 @@ def get_teams():
     :return: List of dictionaries containing team information
     """
     return teams.get_teams()
+
 
 def get_team_details(team_id):
     """
@@ -31,6 +33,7 @@ def get_team_details(team_id):
     :return: Dictionary containing team details
     """
     return teamdetails.TeamDetails(team_id=team_id, timeout=30).get_dict()
+
 
 def extract_teams():
     """Extract team data from the NBA API and save it to JSON files."""
@@ -76,6 +79,7 @@ def extract_teams():
 
     logger.info("NBA teams extraction completed")
 
+
 def load_raw_team_data():
     """
     Read the raw team data from the JSON files.
@@ -93,6 +97,7 @@ def load_raw_team_data():
         team_details[team_id] = read_raw_json(f'data/raw/nba/team_details/{team_id}.json')
 
     return static_teams, team_details
+
 
 def transform_teams(static_teams, team_details):
     """
@@ -155,6 +160,7 @@ def transform_teams(static_teams, team_details):
 
     return transformed_teams
 
+
 def load_teams(transformed_teams, conn=None):
     """
     Insert or update NBA teams in the database.
@@ -206,6 +212,7 @@ def load_teams(transformed_teams, conn=None):
         # Use the provided connection
         with conn.cursor() as cursor:
             cursor.executemany(query, query_params)
+
 
 def run_teams_pipeline(fetch_new_data=False):
     """

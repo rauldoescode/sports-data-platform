@@ -1,5 +1,6 @@
 from src.ingest.teams import load_teams
 
+
 def test_load_teams_is_idempotent(test_conn):
     teams = [
         {
