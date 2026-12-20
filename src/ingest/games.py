@@ -1,5 +1,6 @@
 from datetime import date
 import logging
+import re
 from collections import defaultdict
 
 from nba_api.stats.endpoints import leaguegamelog
@@ -163,6 +164,28 @@ def load_raw_game_data(season, season_type):
     return read_raw_json(filepath)
 
 
+def _parse_matchup(team, game_id):
+    """
+    Parse a team's matchup of a given game.
+
+    :param team: The team to parse the matchup for
+    :param game_id: The game ID of the team
+    :return A tuple containing the team's abbreviation, venue marker and opponent
+    """
+    matchup = team['MATCHUP']
+    if not isinstance(matchup, str):
+        raise ValueError(f"Game {game_id} contains an invalid matchup value.")
+
+    match = re.fullmatch(r'(\w+) (vs\.|@) (\w+)', matchup)
+    if not match:
+        raise ValueError(f"Game {game_id} has an invalid matchup: {matchup}")
+
+    abbreviation, marker, opponent = match.groups()
+    if 'TEAM_ABBREVIATION' in team and team['TEAM_ABBREVIATION'] != abbreviation:
+        raise ValueError(f"Game {game_id} has a matchup inconsistent with the team.")
+    return abbreviation, marker, opponent
+
+
 def transform_games(gamelog, season, season_type):
     """
     Combine and validate game information.
@@ -229,60 +252,38 @@ def transform_games(gamelog, season, season_type):
         # Validate the data structure of each team
         team1, team2 = teams
 
-        # Determine which team is home and which is away. e.g., ('BOS vs. NYK', 'NYK @ BOS')
-        team1_matchup, team2_matchup = team1['MATCHUP'], team2['MATCHUP']
-        if (
-            not isinstance(team1_matchup, str)
-            or not isinstance(team2_matchup, str)
-        ):
-            raise ValueError(
-                f"Game {game_id} contains invalid matchup values."
-            )
-
-        if (
-            ' vs. ' in team1_matchup
-            and ' @ ' in team2_matchup
-        ):
-            home_team, away_team = team1, team2
-        elif (
-            ' @ ' in team1_matchup
-            and ' vs. ' in team2_matchup
-        ):
-            home_team, away_team = team2, team1
-        else:
-            raise ValueError(
-                f"Game {game_id} has invalid matchups: "
-                f"{team1_matchup}, {team2_matchup}"
-            )
-
-        # Validate that matchups are reciprocal
-        home_matchup = home_team['MATCHUP'].split(' vs. ')
-        away_matchup = away_team['MATCHUP'].split(' @ ')
-
-        if (
-            len(home_matchup) != 2
-            or len(away_matchup) != 2
-            or not all(home_matchup)
-            or not all(away_matchup)
-            or home_matchup != away_matchup[::-1]
-        ):
-            raise ValueError(
-                f"Game {game_id} has non-reciprocal matchups."
-            )
-
         # Validate team IDs
-        home_team_id, away_team_id = home_team['TEAM_ID'], away_team['TEAM_ID']
+        team1_id, team2_id = team1['TEAM_ID'], team2['TEAM_ID']
         if (
-            type(home_team_id) is not int
-            or type(away_team_id) is not int
-            or home_team_id <= 0
-            or away_team_id <= 0
-            or home_team_id == away_team_id
+            type(team1_id) is not int
+            or type(team2_id) is not int
+            or team1_id <= 0
+            or team2_id <= 0
+            or team1_id == team2_id
         ):
             raise ValueError(
                 f"Game {game_id} has invalid team IDs: "
-                f"{home_team_id}, {away_team_id}"
+                f"{team1_id}, {team2_id}"
             )
+
+        first, first_marker, first_opponent = _parse_matchup(team1, game_id)
+        second, second_marker, second_opponent = _parse_matchup(team2, game_id)
+        if first != second_opponent or second != first_opponent or first == second:
+            raise ValueError(f"Game {game_id} has non-reciprocal matchups.")
+
+        is_neutral_site = first_marker == second_marker == '@'
+        if is_neutral_site:
+            # Both teams are listed away. Use stable storage slots across reruns.
+            home_team, away_team = (team1, team2) if team1_id < team2_id else (team2, team1)
+            logger.info("Treating game %s as neutral based on both matchups", game_id)
+        elif first_marker == second_marker:
+            raise ValueError(f"Game {game_id} has two home matchups.")
+        elif first_marker == 'vs.':
+            home_team, away_team = team1, team2
+        else:
+            home_team, away_team = team2, team1
+
+        home_team_id, away_team_id = home_team['TEAM_ID'], away_team['TEAM_ID']
 
         # Validate game date
         home_team_game_date, away_team_game_date = home_team['GAME_DATE'], away_team['GAME_DATE']
@@ -321,6 +322,7 @@ def transform_games(gamelog, season, season_type):
             'away_team_id': away_team_id,
             'home_score': home_team_score,
             'away_score': away_team_score,
+            'is_neutral_site': is_neutral_site,
         }
 
         transformed_games.append(transformed_game)
@@ -369,9 +371,10 @@ def load_games(transformed_games, conn=None):
                 home_team_id,
                 away_team_id,
                 home_score,
-                away_score
+                away_score,
+                is_neutral_site
             )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (game_id)
             DO UPDATE SET
                 game_date = EXCLUDED.game_date,
@@ -380,7 +383,8 @@ def load_games(transformed_games, conn=None):
                 home_team_id = EXCLUDED.home_team_id,
                 away_team_id = EXCLUDED.away_team_id,
                 home_score = EXCLUDED.home_score,
-                away_score = EXCLUDED.away_score;
+                away_score = EXCLUDED.away_score,
+                is_neutral_site = EXCLUDED.is_neutral_site;
     """
 
     # Create a list of tuples containing our parameters
@@ -393,7 +397,8 @@ def load_games(transformed_games, conn=None):
             game['home_team_id'],
             game['away_team_id'],
             game['home_score'],
-            game['away_score']
+            game['away_score'],
+            game['is_neutral_site']
         )
         for game in transformed_games
     ]

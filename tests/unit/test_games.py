@@ -68,7 +68,8 @@ def test_transform_games(sample_gamelog):
         'home_team_id': 1610612757,
         'away_team_id': 1610612747,
         'home_score': 115,
-        'away_score': 108
+        'away_score': 108,
+        'is_neutral_site': False
     }
 
 
@@ -88,6 +89,20 @@ def test_reversed_row_order(sample_gamelog):
     )
 
     assert original_result == reversed_result
+
+
+def test_neutral_site_game(sample_gamelog):
+    rows = sample_gamelog['resultSets'][0]['rowSet']
+    rows[0][5] = "POR @ LAL"
+
+    result = transform_games(sample_gamelog, "2024-25", "Regular Season")
+    game, = result
+    assert game["is_neutral_site"] is True
+    assert (game['home_team_id'], game['home_score']) == (1610612747, 108)
+    assert (game['away_team_id'], game['away_score']) == (1610612757, 115)
+
+    rows.reverse()
+    assert transform_games(sample_gamelog, "2024-25", "Regular Season") == result
 
 
 def test_multiple_games(sample_gamelog):
@@ -251,7 +266,9 @@ def test_incomplete_game(sample_gamelog):
     "home_matchup, away_matchup",
     [
         ("POR vs. LAL", "LAL vs. POR"),
-        ("POR @ LAL", "LAL @ POR"),
+        ("POR @ LAL", "LAL @ BOS"),
+        ("POR @ LAL", "POR @ LAL"),
+        ("BOS @ NYK", "NYK @ BOS"),
         ("POR vs. LAL", "BOS @ NYK"),
         ("POR vs. LAL", None),
         ("Invalid", "LAL @ POR"),

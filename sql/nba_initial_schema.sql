@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS games(
     away_team_id INT NOT NULL,
     home_score INT NOT NULL,
     away_score INT NOT NULL,
+    is_neutral_site BOOLEAN NOT NULL,
 
     FOREIGN KEY (home_team_id) REFERENCES teams(team_id),
     FOREIGN KEY (away_team_id) REFERENCES teams(team_id),

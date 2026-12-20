@@ -80,13 +80,27 @@ python -m src.ingest.run
 **Note:** Use this command only if you've already fetched and persisted data. Although it doesn't hurt to use it,
 it's not necessary to run the pipeline again due to idempotency from running the previous command.
 
-### 6. Verify unit tests
+### 6. Load games after teams
+
+Run `python -m src.ingest.run --pipeline games --season 2025-26 --fetch` to fetch missing data.
+Omit `--fetch` to replay the cached season.
+
+When both teams list each other with `@`, the pipeline treats the game as neutral and logs its ID.
+The lower NBA team ID occupies the home slot solely for consistent storage. Use
+`WHERE NOT is_neutral_site` for home-court analysis.
+
+Fresh databases include this flag. For an older empty games table, run
+`sql/migrations/001_games_neutral_site.sql` in each database before loading games.
+If games already exist, add the column as nullable, replay each cached season with the
+updated loader, then enforce `NOT NULL` after verifying every game has a flag.
+
+### 7. Verify unit tests
 
 ```bash
 python -m pytest tests/unit -v
 ```
 
-### 7. (Optional) Create a test database
+### 8. (Optional) Create a test database
 It's **highly recommended** following through the next section to create a test database. This will allow you to run
 integration tests against a separate database to avoid polluting your development database.
 

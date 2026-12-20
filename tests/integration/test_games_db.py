@@ -41,7 +41,8 @@ def test_load_games_is_idempotent(sample_teams, test_conn):
             'home_team_id': 123,
             'away_team_id': 456,
             'home_score': 10,
-            'away_score': 5
+            'away_score': 5,
+            'is_neutral_site': False
         }
     ]
 
@@ -51,7 +52,7 @@ def test_load_games_is_idempotent(sample_teams, test_conn):
     result = test_conn.execute(
         """
         SELECT game_id, game_date, season, season_type,
-               home_team_id, away_team_id, home_score, away_score
+               home_team_id, away_team_id, home_score, away_score, is_neutral_site
         FROM games
         WHERE game_id = %s
         """,
@@ -59,7 +60,7 @@ def test_load_games_is_idempotent(sample_teams, test_conn):
     ).fetchall()
 
     assert result == [
-        ('0000000001', date(2023, 1, 1), '2023-24', 'Regular Season', 123, 456, 10, 5)
+        ('0000000001', date(2023, 1, 1), '2023-24', 'Regular Season', 123, 456, 10, 5, False)
     ]
 
 
@@ -75,26 +76,30 @@ def test_load_games_upsert(sample_teams, test_conn):
             'home_team_id': 123,
             'away_team_id': 456,
             'home_score': 10,
-            'away_score': 5
+            'away_score': 5,
+            'is_neutral_site': False
         }
     ]
 
     load_games(game, conn=test_conn)
 
     game[0]['home_score'] = 15
+    game[0]['is_neutral_site'] = True
 
     load_games(game, conn=test_conn)
 
     result = test_conn.execute(
         """
-        SELECT game_id, home_team_id, away_team_id, home_score, away_score
+        SELECT game_id, home_team_id, away_team_id, home_score, away_score, is_neutral_site
         FROM games
-        """
+        WHERE game_id = %s
+        """,
+        (game[0]["game_id"],)
     ).fetchall()
 
     assert len(result) == 1
     assert result == [
-        ('0000000001', 123, 456, 15, 5)
+        ('0000000001', 123, 456, 15, 5, True)
     ]
 
 
@@ -110,7 +115,8 @@ def test_unknown_team_rejected(sample_teams, test_conn):
             'home_team_id': 123,
             'away_team_id': 457,
             'home_score': 10,
-            'away_score': 5
+            'away_score': 5,
+            'is_neutral_site': False
         }
     ]
 
@@ -132,7 +138,8 @@ def test_same_team_rejected(sample_teams, test_conn):
             'home_team_id': team_id,
             'away_team_id': team_id,
             'home_score': 10,
-            'away_score': 5
+            'away_score': 5,
+            'is_neutral_site': False
         }
     ]
 
