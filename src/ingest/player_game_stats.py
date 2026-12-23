@@ -8,6 +8,8 @@ from src.shared.database import get_connection
 
 from src.shared.raw_storage import (save_raw_json, read_raw_json, PROJECT_ROOT)
 
+from src.ingest.players import run_players_pipeline
+
 GAME_STATS_DIR = PROJECT_ROOT / 'data/raw/nba/player_game_stats'
 
 # Set up logging
@@ -380,6 +382,7 @@ def load_player_game_stats(transformed_stats, conn=None):
             team_id,
             minutes_seconds,
             points,
+            assists,
             off_rebounds,
             def_rebounds,
             steals,
@@ -401,6 +404,7 @@ def load_player_game_stats(transformed_stats, conn=None):
             team_id = EXCLUDED.team_id,
             minutes_seconds = EXCLUDED.minutes_seconds,
             points = EXCLUDED.points,
+            assists = EXCLUDED.assists,
             off_rebounds = EXCLUDED.off_rebounds,
             def_rebounds = EXCLUDED.def_rebounds,
             steals = EXCLUDED.steals,
@@ -419,7 +423,7 @@ def load_player_game_stats(transformed_stats, conn=None):
 
     # Create a list of tuples for each row to insert or update
     query_params = [(row["game_id"], row["player_id"], row["team_id"], row["minutes_seconds"],
-             row["points"], row["off_rebounds"], row["def_rebounds"], row["steals"],
+             row["points"], row["assists"], row["off_rebounds"], row["def_rebounds"], row["steals"],
              row["blocks"], row["turnovers"], row["personal_fouls"], row["field_goals_made"],
              row["field_goals_attempted"], row["three_pointers_made"], row["three_pointers_attempted"],
              row["free_throws_made"], row["free_throws_attempted"], row["played"], row["comment"])
@@ -436,16 +440,26 @@ def load_player_game_stats(transformed_stats, conn=None):
 
 
 def get_missing_player_ids(player_ids, conn):
+    """
+    Find players referenced by box scores who are missing from the players table.
+
+    :param player_ids: Collection of NBA player IDs to check
+    :param conn: Caller-owned database connection
+    :return: Sorted list of unique missing player IDs
+    """
+    requested_ids = set(player_ids)
+    if not requested_ids:
+        return []
+
     query = """
         SELECT player_id FROM players
         WHERE player_id = ANY(%s)
     """
 
     with conn.cursor() as cursor:
-        cursor.execute(query, (player_ids,))
+        cursor.execute(query, (list(requested_ids),))
         existing_ids = {row[0] for row in cursor.fetchall()}
-        missing_player_ids = set(player_ids) - existing_ids
-    return missing_player_ids
+    return sorted(requested_ids - existing_ids)
 
 
 def run_player_game_stats_pipeline(
@@ -482,20 +496,29 @@ def run_player_game_stats_pipeline(
 
     logger.info("Transformed %d player game stats", len(transformed_stats))
 
-    try:
-        load_player_game_stats(transformed_stats)
-    except Exception as exc:
-        logger.exception("Failed to load NBA player game stats into the database")
-        raise exc
+    player_ids = {row["player_id"] for row in transformed_stats}
+    with get_connection() as conn:
+        missing_player_ids = get_missing_player_ids(player_ids, conn)
+
+    # Avoid holding an idle transaction open during player API requests
+    if missing_player_ids:
+        logger.info("Fetching %d missing players", len(missing_player_ids))
+        run_players_pipeline(missing_player_ids, fetch_new_data=True)
+
+    with get_connection() as conn:
+        if missing_player_ids:
+            missing_player_ids = get_missing_player_ids(player_ids, conn)
+            if missing_player_ids:
+                raise ValueError(f"Missing players after fetching: {missing_player_ids}")
+
+        logger.info("All players present in the database")
+
+        logger.info("Loading player game stats into the database...")
+
+        try:
+            load_player_game_stats(transformed_stats, conn=conn)
+        except Exception:
+            logger.exception("Failed to load NBA player game stats into the database")
+            raise
 
     logger.info("NBA player game stats pipeline completed successfully")
-
-
-if __name__ == "__main__":
-    response = boxscoretraditionalv3.BoxScoreTraditionalV3(
-        game_id="0022500602",
-        timeout=30
-    )
-
-    print(response.get_dict())
-    # V3 uses integer personId and teamId. The gameId retains leading zeros.
