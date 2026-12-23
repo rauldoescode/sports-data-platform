@@ -461,17 +461,3 @@ def run_games_pipeline(
         raise
 
     logger.info("NBA games pipeline completed successfully.")
-
-if __name__ == '__main__':
-    response = leaguegamelog.LeagueGameLog(
-        league_id="00",
-        season="2024-25",
-        season_type_all_star="Regular Season",
-        player_or_team_abbreviation="T",
-        timeout=30
-    ).get_dict()
-
-    print(response)
-    print(response.keys())
-    print(response["resultSets"][0]["headers"])
-    print(response["resultSets"][0]["rowSet"][:2])
