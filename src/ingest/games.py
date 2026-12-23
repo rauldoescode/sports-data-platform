@@ -19,6 +19,8 @@ def get_games(season, season_type):
     """
     Retrieve a list of games for a specific season and season type.
 
+    More info: https://github.com/swar/nba_api/blob/master/docs/nba_api/stats/endpoints/leaguegamelog.md
+
     :param season: The season to extract games for (e.g., "2026-27")
     :param season_type: The season type (e.g., "Regular Season", "Playoffs")
     :return: Dictionary containing game information of every game in the specified season and season type
