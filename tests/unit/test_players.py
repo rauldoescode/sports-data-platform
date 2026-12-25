@@ -1,4 +1,5 @@
 import pytest
+from src.ingest import players
 from src.ingest.players import transform_players
 
 
@@ -191,3 +192,59 @@ def test_empty_common_player_info():
 
     with pytest.raises(ValueError, match="CommonPlayerInfo contains no rows"):
         transform_players(static_players, player_details)
+
+
+@pytest.fixture
+def player_cache(tmp_path, monkeypatch):
+    monkeypatch.setattr(players, "STATIC_PLAYERS_PATH", tmp_path / "players.json")
+    monkeypatch.setattr(players, "PLAYER_DETAILS_DIR", tmp_path / "details")
+    monkeypatch.setattr(players, "get_players", lambda: [{"id": 123}])
+    return tmp_path / "details" / "1642926.json"
+
+
+def player_response(rows):
+    return {"resultSets": [{
+        "name": "CommonPlayerInfo",
+        "headers": ["PERSON_ID", "FIRST_NAME", "LAST_NAME"],
+        "rowSet": rows,
+    }]}
+
+
+def test_unlisted_player_fetch_and_replay(player_cache, monkeypatch):
+    calls = []
+    loaded = []
+
+    def fetch(player_id):
+        calls.append(player_id)
+        return player_response([[player_id, "Tamar", "Bates"]])
+
+    monkeypatch.setattr(players, "get_player_details", fetch)
+    monkeypatch.setattr(players, "load_players", loaded.extend)
+    players.run_players_pipeline([1642926], fetch_new_data=True)
+    players.run_players_pipeline([1642926], fetch_new_data=True)
+    players.run_players_pipeline([1642926])
+
+    assert calls == [1642926]
+    assert players.read_raw_json(players.STATIC_PLAYERS_PATH) == [{"id": 123}]
+    assert [row["player_id"] for row in loaded] == [1642926] * 3
+    assert loaded[0]["last_name"] == "Bates"
+
+
+@pytest.mark.parametrize("rows, message", [
+    ([], "contains no rows"),
+    ([[123, "Wrong", "Player"]], "Player ID mismatch"),
+    ([[1642926, "Missing"]], "Malformed CommonPlayerInfo"),
+    ([[1642926, "Tamar", None]], "Missing LAST_NAME"),
+])
+def test_invalid_unlisted_player_is_not_cached(player_cache, monkeypatch, rows, message):
+    monkeypatch.setattr(players, "get_player_details", lambda _: player_response(rows))
+    with pytest.raises(ValueError, match=message):
+        players.extract_players([1642926])
+    assert not player_cache.exists()
+
+
+def test_unlisted_cached_player_must_match_requested_id(player_cache):
+    players.save_raw_json([{"id": 123}], players.STATIC_PLAYERS_PATH)
+    players.save_raw_json(player_response([[123, "Wrong", "Player"]]), player_cache)
+    with pytest.raises(ValueError, match="Player ID mismatch"):
+        transform_players(*players.load_raw_player_data([1642926]))

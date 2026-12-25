@@ -39,6 +39,18 @@ def get_player_details(player_id):
     return commonplayerinfo.CommonPlayerInfo(player_id=player_id, timeout=30).get_dict()
 
 
+def _player_details_path(player_id):
+    """
+    Retrieve the filepath for a specific player's details.
+
+    :param player_id: ID of the player to retrieve details for
+    :return: Path object pointing to the player details JSON file
+    """
+    if type(player_id) is not int or player_id <= 0:
+        raise ValueError(f"Invalid player ID: {player_id!r}")
+    return PLAYER_DETAILS_DIR / f"{player_id}.json"
+
+
 def extract_players(player_ids, refresh=False):
     """
     Extract player data from the NBA API and save it to JSON files.
@@ -64,17 +76,17 @@ def extract_players(player_ids, refresh=False):
 
     save_raw_json(nba_players, STATIC_PLAYERS_PATH)
 
-    # Validate requested IDs against the static player list
-    valid_ids = {player["id"] for player in nba_players}
-    unknown_ids = set(selected_ids) - valid_ids
-
-    if unknown_ids:
-        raise ValueError(f"Unknown player IDs: {sorted(unknown_ids)}")
+    # The bundled list can lag behind box scores for newly rostered players
+    static_ids = {player["id"] for player in nba_players}
+    missing_ids = set(selected_ids) - static_ids
+    if missing_ids:
+        logger.info("Verifying IDs absent from static list via CommonPlayerInfo: %s",
+                    sorted(missing_ids))
 
     fetched_count = 0
 
     for index, player_id in enumerate(selected_ids, start=1):
-        filepath = PLAYER_DETAILS_DIR / f"{player_id}.json"
+        filepath = _player_details_path(player_id)
 
         # Reuse saved data unless explicitly refreshing
         if filepath.exists() and not refresh:
@@ -87,6 +99,7 @@ def extract_players(player_ids, refresh=False):
                 time.sleep(1)
 
             details = get_player_details(player_id)
+            _common_player_info(player_id, details) # Avoid caching an empty or unrelated response under this ID
             save_raw_json(details, filepath)
 
             fetched_count += 1
@@ -116,7 +129,7 @@ def load_raw_player_data(player_ids):
     Read the raw player data from the JSON files.
 
     :param player_ids: List of player IDs to load
-    :return: Tuple containing the selected static players that is being processed in a list, and a
+    :return: Tuple containing static records (ID only for unlisted players) and a
              dictionary mapping player IDs to their details
     """
 
@@ -133,12 +146,7 @@ def load_raw_player_data(player_ids):
     player_details = {}
 
     for player_id in dict.fromkeys(player_ids):
-        if player_id not in static_by_id:
-            raise ValueError(
-                f"Player ID {player_id} not found in static data."
-            )
-
-        filepath = PLAYER_DETAILS_DIR / f"{player_id}.json"
+        filepath = _player_details_path(player_id)
 
         if not filepath.exists():
             raise FileNotFoundError(
@@ -146,10 +154,53 @@ def load_raw_player_data(player_ids):
                 f"Run extraction first."
             )
 
-        selected_players.append(static_by_id[player_id])
+        # Transformation checks the requested ID against the cached PERSON_ID
+        selected_players.append(static_by_id.get(player_id, {"id": player_id}))
         player_details[player_id] = read_raw_json(filepath)
 
     return selected_players, player_details
+
+
+def _common_player_info(player_id, details):
+    """
+    Validate the NBA identity before caching a response or using a cached one.
+
+    :param player_id: ID of the player to validate
+    :param details: Response from the CommonPlayerInfo endpoint
+    :return A dictionary containing the player's first and last name
+    """
+    results = details.get("resultSets") if isinstance(details, dict) else None
+    if not isinstance(results, list):
+        raise ValueError(f"Invalid resultSets for player ID: {player_id}")
+
+    info = next(
+        (result for result in results if isinstance(result, dict)
+         and result.get("name") == "CommonPlayerInfo"),
+        None
+    )
+    if info is None:
+        raise ValueError(f"CommonPlayerInfo not found for player ID: {player_id}")
+
+    rows = info.get("rowSet")
+    headers = info.get("headers")
+    if not rows:
+        raise ValueError(f"CommonPlayerInfo contains no rows for player ID: {player_id}")
+
+    if (not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], list)
+            or not isinstance(headers, list) or len(headers) != len(rows[0])
+            or not all(isinstance(key, str) for key in headers)
+            or len(set(headers)) != len(headers)):
+        raise ValueError(f"Malformed CommonPlayerInfo for player ID: {player_id}")
+
+    player_info = dict(zip(headers, rows[0], strict=True))
+    actual_id = player_info.get("PERSON_ID")
+    if type(actual_id) is not int or actual_id != player_id:
+        raise ValueError(f"Player ID mismatch: expected {player_id}, received {actual_id}")
+
+    for field in ("FIRST_NAME", "LAST_NAME"):
+        if not isinstance(player_info.get(field), str) or not player_info[field].strip():
+            raise ValueError(f"Missing {field} for player ID: {player_id}")
+    return player_info
 
 
 def transform_players(static_players, player_details):
@@ -171,38 +222,7 @@ def transform_players(static_players, player_details):
             raise ValueError(f"Duplicate player ID detected: {player_id}")
 
         seen_ids.add(player_id)
-        details = player_details[player_id]
-
-        # Find common player info dict in 'resultSets'
-        common_player_info = next(
-            (
-                result for result in details['resultSets']
-                if result['name'] == 'CommonPlayerInfo'
-            ),
-            None
-        )
-
-        if common_player_info is None:
-            raise ValueError(
-                f"CommonPlayerInfo not found for player ID: {player_id}"
-            )
-
-        if not common_player_info['rowSet']:
-            raise ValueError(
-                f"CommonPlayerInfo contains no rows for player ID: {player_id}"
-            )
-
-        # Zip headers and values of common player info dict, then convert to dict
-        player_info = dict(
-            zip(common_player_info['headers'], common_player_info['rowSet'][0])
-        )
-
-        # Verify that the static player ID matches the player ID from player details
-        if player_info['PERSON_ID'] != player_id:
-            raise ValueError(
-                f"Player ID mismatch: expected {player_id},"
-                f" received {player_info['PERSON_ID']}"
-            )
+        player_info = _common_player_info(player_id, player_details[player_id])
 
         # Parse birthdate
         birthdate = player_info.get('BIRTHDATE')
