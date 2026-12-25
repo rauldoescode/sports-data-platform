@@ -1,4 +1,6 @@
+import logging
 from copy import deepcopy
+from unittest.mock import MagicMock, Mock, call
 
 import pytest
 
@@ -132,6 +134,21 @@ def test_multiple_players_and_zero_minutes(game):
     assert row["minutes_seconds"] == row["points"] == 0
 
 
+@pytest.mark.parametrize("minutes, team_minutes, expected", [
+    ("30:60", "31:00", 1860),
+    ("0:60", "1:00", 60),
+])
+def test_sixty_seconds_carry_into_next_minute(game, minutes, team_minutes, expected):
+    team = game["homeTeam"]
+    stats = team["players"][0]["statistics"]
+    stats["minutes"] = minutes
+    team["statistics"]["minutes"] = team_minutes
+
+    row = transform(game)[0]
+    assert row["minutes_seconds"] == expected
+    assert stats["minutes"] == minutes
+
+
 @pytest.mark.parametrize("field", player_game_stats.STAT_FIELDS.values())
 def test_reconcile_each_team_independently(game, field):
     game["homeTeam"]["statistics"][field] += 1
@@ -140,7 +157,8 @@ def test_reconcile_each_team_independently(game, field):
 
 
 @pytest.mark.parametrize("changes, message", [
-    ({"minutes": "2:60"}, "invalid minutes"),
+    ({"minutes": "2:61"}, "invalid minutes"),
+    ({"minutes": "2:6"}, "invalid minutes"),
     ({"minutes": ""}, "without a nonparticipation reason"),
     ({"points": 7}, "shooting totals"),
     ({"assists": None}, "assists"),
@@ -190,3 +208,72 @@ def test_team_time_and_missing_totals(game):
 def test_invalid_responses(responses):
     with pytest.raises(ValueError):
         player_game_stats.transform_player_game_stats(responses)
+
+
+@pytest.fixture
+def season_pipeline(monkeypatch):
+    connection = MagicMock()
+    lookup = Mock()
+    run_batch = Mock()
+    sleep = Mock()
+    monkeypatch.setattr(player_game_stats, "get_connection", connection)
+    monkeypatch.setattr(player_game_stats, "get_game_ids", lookup)
+    monkeypatch.setattr(player_game_stats, "run_player_game_stats_pipeline", run_batch)
+    monkeypatch.setattr(player_game_stats.time, "sleep", sleep)
+    return lookup, run_batch, sleep
+
+
+def test_season_batches_and_refresh(season_pipeline, caplog):
+    lookup, run_batch, sleep = season_pipeline
+    ids = [f"00225{i:05d}" for i in range(53)]
+    lookup.return_value = ids
+    with caplog.at_level(logging.INFO):
+        player_game_stats.run_season_player_game_stats_pipeline(
+            "2025-26", "Playoffs", fetch_new_data=True, refresh=True
+        )
+    assert run_batch.call_args_list == [
+        call(batch, fetch_new_data=True, refresh=True)
+        for batch in (ids[:25], ids[25:50], ids[50:])
+    ]
+    assert sleep.call_args_list == [call(1), call(1)]
+    assert "53/53 games (100.00%)" in caplog.text
+
+
+def test_season_stops_and_resumes(season_pipeline, caplog):
+    lookup, run_batch, sleep = season_pipeline
+    ids = ["0022500001", "0022500002", "0022500003"]
+    lookup.side_effect = [ids, ids, ids[1:]]
+    run_batch.side_effect = [None, RuntimeError("failed load"), None]
+    with caplog.at_level(logging.INFO):
+        with pytest.raises(RuntimeError, match="failed load"):
+            player_game_stats.run_season_player_game_stats_pipeline("2025-26", batch_size=1)
+        assert run_batch.call_count == 2
+        assert "1/3 games" in caplog.text
+        assert "2/3 games" not in caplog.text
+        assert "0022500002" in caplog.text
+        player_game_stats.run_season_player_game_stats_pipeline("2025-26", resume=True)
+    assert lookup.call_args.kwargs == {"only_missing": True}
+    run_batch.assert_called_with(ids[1:], fetch_new_data=False, refresh=False)
+    assert "3/3 games" in caplog.text
+    sleep.assert_not_called()
+
+
+def test_empty_and_completed_seasons(season_pipeline):
+    lookup, run_batch, _ = season_pipeline
+    lookup.side_effect = [[], ["0022500001"], []]
+    with pytest.raises(ValueError, match="Run the games pipeline"):
+        player_game_stats.run_season_player_game_stats_pipeline("2025-26", resume=True)
+    player_game_stats.run_season_player_game_stats_pipeline("2025-26", resume=True)
+    run_batch.assert_not_called()
+
+
+@pytest.mark.parametrize("options", [
+    {"batch_size": 0}, {"batch_size": -1}, {"batch_size": True},
+    {"refresh": True}, {"fetch_new_data": True, "refresh": True, "resume": True},
+])
+def test_invalid_season_options(season_pipeline, options):
+    lookup, run_batch, _ = season_pipeline
+    with pytest.raises(ValueError):
+        player_game_stats.run_season_player_game_stats_pipeline("2025-26", **options)
+    lookup.assert_not_called()
+    run_batch.assert_not_called()

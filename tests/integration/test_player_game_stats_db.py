@@ -58,11 +58,11 @@ def test_pipeline_backfills_only_missing_players_and_upserts(pipeline, test_conn
     fetch.side_effect = backfill
     query = "SELECT player_id, assists FROM player_game_stats WHERE game_id = %s ORDER BY player_id"
     game_id = active["game_id"]
-    stats.run_player_game_stats_pipeline([game_id], "2025-26")
+    stats.run_player_game_stats_pipeline([game_id])
     assert test_conn.execute(query, (game_id,)).fetchall() == [(101, 2), (102, None)]
 
     active["assists"] = 4
-    stats.run_player_game_stats_pipeline([game_id], "2025-26")
+    stats.run_player_game_stats_pipeline([game_id])
     assert test_conn.execute(query, (game_id,)).fetchall() == [(101, 4), (102, None)]
     fetch.assert_called_once_with([102], fetch_new_data=True)
 
@@ -70,8 +70,25 @@ def test_pipeline_backfills_only_missing_players_and_upserts(pipeline, test_conn
 def test_pipeline_stops_if_player_still_missing(pipeline, test_conn):
     active, fetch = pipeline
     with pytest.raises(ValueError, match="Missing players after fetching.*102"):
-        stats.run_player_game_stats_pipeline([active["game_id"]], "2025-26")
+        stats.run_player_game_stats_pipeline([active["game_id"]])
     fetch.assert_called_once_with([102], fetch_new_data=True)
     assert test_conn.execute(
         "SELECT count(*) FROM player_game_stats WHERE game_id = %s", (active["game_id"],)
     ).fetchone() == (0,)
+
+
+def test_resume_filters_loaded_games_by_season_and_type(pipeline, test_conn):
+    active, fetch = pipeline
+    insert_player(test_conn, 102)
+    test_conn.execute("""
+        INSERT INTO games (game_id, game_date, season, season_type, home_team_id,
+                           away_team_id, home_score, away_score, is_neutral_site)
+        VALUES ('0022500002', '2025-10-31', '2025-26', 'Regular Season', 11, 22, 90, 80, false),
+               ('0042500003', '2026-04-30', '2025-26', 'Playoffs', 11, 22, 95, 80, false),
+               ('0022400004', '2024-11-01', '2024-25', 'Regular Season', 11, 22, 90, 80, false)
+    """)
+    args = ("2025-26", "Regular Season", test_conn)
+    assert stats.get_game_ids(*args) == ["0022500002", active["game_id"]]
+    stats.run_player_game_stats_pipeline([active["game_id"]])
+    assert stats.get_game_ids(*args, only_missing=True) == ["0022500002"]
+    fetch.assert_not_called()

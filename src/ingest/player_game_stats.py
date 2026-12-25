@@ -1,6 +1,7 @@
 import logging
 import re
 import time
+from itertools import batched
 
 from nba_api.stats.endpoints import boxscoretraditionalv3
 
@@ -9,6 +10,8 @@ from src.shared.database import get_connection
 from src.shared.raw_storage import (save_raw_json, read_raw_json, PROJECT_ROOT)
 
 from src.ingest.players import run_players_pipeline
+
+from src.ingest.games import _validate_season, _validate_season_type
 
 GAME_STATS_DIR = PROJECT_ROOT / 'data/raw/nba/player_game_stats'
 
@@ -96,7 +99,7 @@ def extract_player_game_stats(game_ids, refresh=False):
             fetched_count += 1
 
             logger.info(
-                "Saved player game stats for %s (%d/%d)",
+                "Saved raw box score for game ID %s (%d/%d)",
                 game_id,
                 index,
                 len(selected_ids)
@@ -271,7 +274,8 @@ def _parse_minutes(minutes, context):
     :param context: Game, team or player details to include in error messages
     :return: Total playing time in seconds
     """
-    if not isinstance(minutes, str) or not re.fullmatch(r"[0-9]+:[0-5][0-9]", minutes):
+    # NBA box scores sometimes report M:60. Converting to total seconds carries the minute.
+    if not isinstance(minutes, str) or not re.fullmatch(r"[0-9]+:(?:[0-5][0-9]|60)", minutes):
         raise ValueError(f"{context}: invalid minutes {minutes!r}, expected M:SS")
     whole_minutes, seconds = minutes.split(":")
     return int(whole_minutes) * 60 + int(seconds)
@@ -462,20 +466,49 @@ def get_missing_player_ids(player_ids, conn):
     return sorted(requested_ids - existing_ids)
 
 
+def get_game_ids(season, season_type, conn, only_missing=False):
+    """
+    Find all game IDs for the given season and season type.
+
+    :param season: The season to find game IDs for (e.g., "2025-26")
+    :param season_type: The season type to find game IDs for (e.g., "Regular Season")
+    :param conn: Caller-owned database connection
+    :param only_missing: Only return games without any saved player stats
+    :return: Game IDs ordered by game date and game ID
+    """
+    if not _validate_season(season) or not _validate_season_type(season_type):
+        raise ValueError(f"Invalid season or season type: {season} {season_type}")
+
+    query = """
+        SELECT game_id FROM games
+            WHERE season = %s AND season_type = %s
+            ORDER BY game_date, game_id;
+    """ if not only_missing else """
+        SELECT g.game_id FROM games AS g
+            WHERE g.season = %s AND g.season_type = %s
+            AND NOT EXISTS (
+                SELECT 1 FROM player_game_stats AS pgs
+                    WHERE g.game_id = pgs.game_id
+            )
+            ORDER BY g.game_date, g.game_id;
+    """
+
+    with conn.cursor() as cursor:
+        cursor.execute(query, (season, season_type))
+        return [row[0] for row in cursor.fetchall()]
+
+
 def run_player_game_stats_pipeline(
         game_ids,
-        season,
-        season_type='Regular Season',
+        *,
         fetch_new_data=False,
         refresh=False
 ):
     """
-    Run the complete pipeline for extracting and loading player game stats.
+    Run the complete pipeline for extracting and loading player game stats for individual games.
 
     :param game_ids: List of game IDs to process
-    :param season: Year of the season
-    :param season_type: Type of the season (e.g., 'Regular Season')
-    :param fetch_new_data: Whether to fetch new data even if it exists
+    :param fetch_new_data: Whether to fetch missing box scores from the API
     :param refresh: Whether to refresh existing data (default: False)
     :return: None
     """
@@ -496,6 +529,8 @@ def run_player_game_stats_pipeline(
 
     logger.info("Transformed %d player game stats", len(transformed_stats))
 
+    logger.info("Checking for missing players...")
+
     player_ids = {row["player_id"] for row in transformed_stats}
     with get_connection() as conn:
         missing_player_ids = get_missing_player_ids(player_ids, conn)
@@ -506,6 +541,7 @@ def run_player_game_stats_pipeline(
         run_players_pipeline(missing_player_ids, fetch_new_data=True)
 
     with get_connection() as conn:
+        # Try again to see if the missing players were fetched
         if missing_player_ids:
             missing_player_ids = get_missing_player_ids(player_ids, conn)
             if missing_player_ids:
@@ -522,3 +558,81 @@ def run_player_game_stats_pipeline(
             raise
 
     logger.info("NBA player game stats pipeline completed successfully")
+
+
+def run_season_player_game_stats_pipeline(
+        season,
+        season_type="Regular Season",
+        *,
+        batch_size=25,
+        fetch_new_data=False,
+        refresh=False,
+        resume=False
+):
+    """
+    Run the complete pipeline for extracting and loading player game stats for a season.
+
+    :param season: Year of the season
+    :param season_type: Type of the season (e.g., 'Regular Season')
+    :param batch_size: Number of games to process in each batch
+    :param fetch_new_data: Whether to fetch missing box scores from the API
+    :param refresh: Whether to refresh existing data (default: False)
+    :param resume: Skip games that already have player stats in PostgreSQL
+    :return: None
+    """
+    logger.info("Season flag(s) detected. Retrieving games for %s %s", season, season_type)
+
+    if type(batch_size) is not int or batch_size <= 0:
+        raise ValueError("batch_size must be a positive integer")
+
+    if refresh and not fetch_new_data:
+        raise ValueError("refresh=True requires fetch_new_data=True")
+
+    if refresh and resume:
+        raise ValueError("Cannot refresh and resume in the same run")
+
+    with get_connection() as conn:
+        game_ids = get_game_ids(season, season_type, conn)
+        total = len(game_ids)
+        if not total:
+            raise ValueError(
+                f"No games found for {season} {season_type}. Run the games pipeline first."
+            )
+        if resume:
+            game_ids = get_game_ids(season, season_type, conn, only_missing=True)
+
+    completed = total - len(game_ids)
+    logger.info(
+        "%s %s: %d games, %d skipped, %d remaining",
+        season, season_type, total, completed, len(game_ids)
+    )
+    if not game_ids:
+        logger.info("All games already loaded for %s %s", season, season_type)
+        return
+
+    num_batches = (len(game_ids) + batch_size - 1) // batch_size
+    for number, batch in enumerate(batched(game_ids, batch_size), start=1):
+        logger.info("Processing batch %d/%d (%d games)", number, num_batches, len(batch))
+        # The extractor's request counter resets for each batch
+        if fetch_new_data and number > 1:
+            time.sleep(1)
+
+        try:
+            run_player_game_stats_pipeline(
+                list(batch), fetch_new_data=fetch_new_data, refresh=refresh
+            )
+        except Exception:
+            logger.exception(
+                "%s %s batch %d/%d failed. Game IDs: %s",
+                season, season_type, number, num_batches, ", ".join(batch)
+            )
+            raise
+
+        # The individual pipeline returns after the stats transaction commits
+        completed += len(batch)
+        logger.info(
+            "Completed batch %d/%d. Progress: %d/%d games (%.2f%%)",
+            number, num_batches, completed, total, 100 * completed / total
+        )
+
+    logger.info("Finished player game stats for %s %s", season, season_type)
