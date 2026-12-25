@@ -92,3 +92,19 @@ def test_resume_filters_loaded_games_by_season_and_type(pipeline, test_conn):
     stats.run_player_game_stats_pipeline([active["game_id"]])
     assert stats.get_game_ids(*args, only_missing=True) == ["0022500002"]
     fetch.assert_not_called()
+
+
+def test_resume_skips_partial_game_and_explicit_replay_restores_rows(pipeline, test_conn):
+    active, fetch = pipeline
+    insert_player(test_conn, 102)
+    stats.load_player_game_stats([active], conn=test_conn)
+    query = "SELECT player_id FROM player_game_stats WHERE game_id = %s ORDER BY player_id"
+    params = (active["game_id"],)
+
+    stats.run_season_player_game_stats_pipeline("2025-26", resume=True)
+    stats.load_raw_player_game_data.assert_not_called()
+    assert test_conn.execute(query, params).fetchall() == [(101,)]
+
+    stats.run_player_game_stats_pipeline([active["game_id"]])
+    assert test_conn.execute(query, params).fetchall() == [(101,), (102,)]
+    fetch.assert_not_called()

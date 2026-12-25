@@ -277,3 +277,34 @@ def test_invalid_season_options(season_pipeline, options):
         player_game_stats.run_season_player_game_stats_pipeline("2025-26", **options)
     lookup.assert_not_called()
     run_batch.assert_not_called()
+
+
+def test_retry_reuses_completed_downloads_and_refresh_replaces_cache(cache, monkeypatch):
+    first, second = "0022500001", "0022500002"
+    original = {"boxScoreTraditional": {"gameId": first}, "meta": {"version": 1}}
+    other = {"boxScoreTraditional": {"gameId": second}}
+    updated = {"boxScoreTraditional": {"gameId": first}, "meta": {"version": 2}}
+    fetch = Mock(side_effect=[original, TimeoutError("NBA timeout"), other, updated])
+    sleep = Mock()
+    monkeypatch.setattr(player_game_stats, "get_player_game_stats", fetch)
+    monkeypatch.setattr(player_game_stats.time, "sleep", sleep)
+
+    with pytest.raises(TimeoutError, match="NBA timeout"):
+        player_game_stats.extract_player_game_stats([first, second])
+    assert not (cache / f"{second}.json").exists()
+
+    player_game_stats.extract_player_game_stats([first, second, second])
+    assert player_game_stats.load_raw_player_game_data([first, second]) == [original, other]
+    player_game_stats.extract_player_game_stats([first, first], refresh=True)
+    assert player_game_stats.load_raw_player_game_data([first]) == [updated]
+    assert fetch.call_args_list == [call(first), call(second), call(second), call(first)]
+    sleep.assert_called_once_with(1)
+
+
+@pytest.mark.parametrize("ids", [[], ["22500001"], [22500001], ["002250000x"]])
+def test_invalid_extraction_request_never_calls_api(cache, monkeypatch, ids):
+    fetch = Mock()
+    monkeypatch.setattr(player_game_stats, "get_player_game_stats", fetch)
+    with pytest.raises(ValueError):
+        player_game_stats.extract_player_game_stats(ids)
+    fetch.assert_not_called()

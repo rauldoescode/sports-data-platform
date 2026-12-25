@@ -10,6 +10,60 @@ data warehouse to support sports analytics and data science applications.
 
 ---
 
+## Player game statistics
+
+**Load teams first, then games for the target season, then player game statistics.**
+Games reference team IDs, and the season stats pipeline selects game IDs from PostgreSQL.
+The stats pipeline loads missing players automatically, so a separate players run is optional.
+
+After [setup](#setup) steps 1–4, run these commands from the project root in order.
+
+```bash
+python -m src.ingest.run --pipeline teams --fetch
+python -m src.ingest.run --pipeline games --season 2025-26 --fetch
+python -m src.ingest.run --pipeline player_game_stats --season 2025-26 --fetch --resume
+```
+
+If the stats run stops, rerun just the third command. For playoffs, add `--season-type "Playoffs"`
+to both the games and stats commands. Both default to the regular season.
+
+**Note:** 2025-26 season is for example purposes only. You can use any season you like such as 2024-25.
+
+### Box score validation
+
+`transform_player_game_stats(load_raw_player_game_data(game_ids))` in
+`src/ingest/player_game_stats.py` reads cached full-game box scores and returns one row per player per game.
+It uses each game's roster for team membership. Empty minutes with a reason produce a nonparticipant row
+with null statistics. Explicit `0:00` counts as an appearance. Missing reasons for empty minutes raise an error.
+The NBA sometimes reports exactly 60 seconds. The transform counts `30:60` as `31:00` (1,860 seconds)
+and rejects seconds above 60. The cached JSON stays unchanged.
+
+Each team's 14 stored counting stats must equal the sums for its participating players.
+When team minutes are supplied, the check allows one second per participant for rounding.
+These checks compare values within a box score. The stats pipeline runs the players pipeline for missing IDs (including nonparticipants), rechecks them, then upserts stats.
+The bundled `nba_api` player list can lag behind box scores. Players absent from that list can still load
+when `CommonPlayerInfo` returns a matching `PERSON_ID` and player names. Cached details use the same checks.
+Missing players can trigger API requests even when using cached box scores.
+
+### Running from Python
+
+Once teams and games are loaded, run this from the project root to fetch
+missing box scores and process the season in batches of 25 games.
+
+```python
+from src.ingest.player_game_stats import run_season_player_game_stats_pipeline
+from src.shared.logging_config import setup_logging
+
+setup_logging()
+run_season_player_game_stats_pipeline("2025-26", fetch_new_data=True, resume=True)
+```
+
+Each batch commits its stats independently. Rerun the same call after a failure.
+Resume skips any game with at least one stats row, so use `resume=False` to repair partial games.
+To refetch all box scores, use `refresh=True` with `fetch_new_data=True` and `resume=False`.
+
+---
+
 ## Tech Stack
 
 | Implemented     | Planned               |
@@ -30,7 +84,7 @@ initializing the development database schema, and fetching and loading team data
 
 ### 1. Create a virtual environment and install dependencies
 
-After cloning the repository, run the following commands to create a virtual environment and install dependencies:
+Use Python 3.12 or newer for `itertools.batched`. From the project root, run the following commands.
 
 ```bash
 python -m venv .venv
@@ -60,25 +114,13 @@ docker compose exec -T postgres sh -c \
   < sql/nba_initial_schema.sql
 ```
 
-### 5. Run the teams' ingestion pipeline
-
-To fetch missing team data from the NBA API and load it onto disk, run the following command:
+### 5. Load teams
 
 ```bash
-python -m src.ingest.run --fetch
+python -m src.ingest.run --pipeline teams --fetch
 ```
 
-**Note:** The `--fetch` flag fetches missing data from the NBA API. More details on command line arguments can be found
-in the **Command Line Interface** section of the README.
-
-**(Optional)** To load team data from the JSON files already on disk, run the following command:
-
-```bash
-python -m src.ingest.run
-```
-
-**Note:** Use this command only if you've already fetched and persisted data. Although it doesn't hurt to use it,
-it's not necessary to run the pipeline again due to idempotency from running the previous command.
+This fetches team details, saves the raw JSON and loads PostgreSQL. Omit `--fetch` to reuse cached files.
 
 ### 6. Load games after teams
 
@@ -94,13 +136,25 @@ Fresh databases include this flag. For an older empty games table, run
 If games already exist, add the column as nullable, replay each cached season with the
 updated loader, then enforce `NOT NULL` after verifying every game has a flag.
 
-### 7. Verify unit tests
+### 7. Load player game statistics after teams and games
+
+Start with a single game that exists in your games table, or go straight to the season run.
+
+```bash
+python -m src.ingest.run --pipeline player_game_stats --game-id 0022500001 --fetch
+python -m src.ingest.run --pipeline player_game_stats --season 2025-26 --fetch --resume
+```
+
+The season command skips the game loaded by the first command. See the
+[CLI reference](#command-line-interface) for batch sizes, refresh and recovery.
+
+### 8. Verify unit tests
 
 ```bash
 python -m pytest tests/unit -v
 ```
 
-### 8. (Optional) Create a test database
+### 9. (Optional) Create a test database
 It's **highly recommended** following through the next section to create a test database. This will allow you to run
 integration tests against a separate database to avoid polluting your development database.
 
@@ -186,61 +240,68 @@ Runs unit and integration tests together, assuming all database-dependent tests 
 
 ## Command Line Interface
 
-In this section, you'll learn how to use the command line interface (CLI) to interact with the SportsPulse project.
-There are two pipelines that you can run:
+Choose one of four pipelines with `--pipeline`. The default is `teams`.
+Run commands from the project root with the virtual environment active.
 
-### 1. Teams Ingestion Pipeline
-
-If you want to fetch and load missing team data from the NBA API, run the following command:
+### Teams
 
 ```bash
-python -m src.ingest.run --fetch
-'or'
 python -m src.ingest.run --pipeline teams --fetch
 ```
 
-**Note:** The default pipeline is `teams`, thus you can omit the `--pipeline` flag.
+Team extraction refetches team details on every `--fetch` run. To reload from disk, omit `--fetch`.
 
-If you've already fetched and persisted team data but want to load it again with cached data,
-run the following command:
+### Games
 
-```bash
-python -m src.ingest.run
-```
-
-**Note:** Use this command only if you've already fetched and persisted data, as it'll pull data
-from disk and skip the API call. This command is not necessary if you've already executed the previous command
-since it'll do practically nothing thanks to idempotency.
-
-### 2. Players Ingestion Pipeline
-
-If you want to fetch and load missing player data from the NBA API, run the following command:
+Load teams first. Choose the same season and season type you plan to use for player statistics.
+The default season type is `Regular Season`.
 
 ```bash
-python -m src.ingest.run --player-id 2544 --fetch
+python -m src.ingest.run --pipeline games --season 2025-26 --fetch
+python -m src.ingest.run --pipeline games --season 2025-26 --season-type "Playoffs" --fetch
 ```
 
-**Note:** The `--player-id` flag is required to fetch player data from the NBA API. You can repeat the
-`--player-id` flag to fetch multiple players.
+Use `--fetch --refresh` to update a cached game log when more games have been played.
+Then resume the stats pipeline to ingest newly loaded games.
 
-If you've already fetched and persisted player data but want to load it again with cached data,
-run the following command:
+### Player game statistics
+
+Choose either repeated `--game-id` arguments or a single `--season`. Preserve leading zeros in game IDs.
 
 ```bash
-python -m src.ingest.run --player-id 2544
+python -m src.ingest.run --pipeline player_game_stats --game-id 0022500001 --game-id 0022500002 --fetch
+python -m src.ingest.run --pipeline player_game_stats --season 2025-26 --batch-size 10 --fetch --resume
 ```
 
-**Note:** Use this command only if you've already fetched and persisted data, but also note that it isn't necessary
-to run this command if you've already executed the previous command since it'll do practically nothing thanks to
-idempotency.
+| Option | Behavior |
+|---|---|
+| `--fetch` | Download missing box scores. Omit it to read cached box scores. Missing player profiles can still trigger API requests. |
+| `--refresh` | Refetch selected box scores. Requires `--fetch` and cannot be combined with `--resume`. |
+| `--season-type` | Season runs only. Defaults to `"Regular Season"`. Also accepts `"Playoffs"`. |
+| `--batch-size` | Season runs only. Defaults to 25 games per batch. Must be positive. |
+| `--resume` | Season runs only. Skip games with at least one stats row in PostgreSQL. |
 
-If you want to refetch and re-load player data from the NBA API to update their information, run the following command:
+#### Recovering from a failure
+
+Each successful batch commits independently. Repeat the season command with `--fetch --resume`
+to reuse cached downloads and skip loaded games. If a game has only some player rows, replay it
+explicitly to upsert all players from the box score.
 
 ```bash
-python -m src.ingest.run --player-id 2544 --fetch --refresh
+python -m src.ingest.run --pipeline player_game_stats --game-id 0022500001 --fetch
 ```
 
-**Note:** The `--fetch` flag is required to make the `--refresh` flag work.
+### Players
+
+Use this optional pipeline to load or update specific player profiles. Repeat `--player-id` for multiple players.
+
+```bash
+python -m src.ingest.run --pipeline players --player-id 2544 --fetch
+python -m src.ingest.run --pipeline players --player-id 2544
+python -m src.ingest.run --pipeline players --player-id 2544 --fetch --refresh
+```
+
+These commands fetch missing details, replay cached details and refresh existing details, respectively.
 
 ---
 
