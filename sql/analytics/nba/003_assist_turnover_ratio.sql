@@ -7,11 +7,11 @@ WITH player_season_totals AS (
            1.0 * SUM(pgs.assists) / NULLIF(SUM(pgs.turnovers), 0) AS assist_turnover_ratio,
            COUNT(*) AS games_played
     FROM player_game_stats pgs
-    JOIN games g ON pgs.game_id = g.game_id
+        JOIN games g ON pgs.game_id = g.game_id
         JOIN players p ON pgs.player_id = p.player_id
     WHERE g.season = '2025-26'
-      AND g.season_type = 'Regular Season'
-      AND played = TRUE
+        AND g.season_type = 'Regular Season'
+        AND played = TRUE
     GROUP BY pgs.player_id, g.season, p.first_name, p.last_name
     HAVING SUM(pgs.assists) >= 200
 ),

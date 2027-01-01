@@ -20,7 +20,7 @@ numbered_appearances AS (
     SELECT sg.*,
            ROW_NUMBER() OVER (
                PARTITION BY player_id
-               ORDER BY game_date DESC, game_id
+               ORDER BY game_date DESC, game_id DESC
            ) AS row_number
     FROM season_games sg
 ),

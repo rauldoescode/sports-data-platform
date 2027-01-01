@@ -20,21 +20,16 @@ player_game_trends AS (
            game_id,
            game_date,
            points,
-           LAG(points, 1) OVER (
-               PARTITION BY player_id
-               ORDER BY game_date, game_id
-           ) AS prev_points,
+           LAG(points, 1) OVER player_history AS prev_points,
            rebounds,
-           LAG(rebounds, 1) OVER (
-               PARTITION BY player_id
-               ORDER BY game_date, game_id
-           ) AS prev_rebounds,
+           LAG(rebounds, 1) OVER player_history AS prev_rebounds,
            assists,
-           LAG(assists, 1) OVER (
-               PARTITION BY player_id
-               ORDER BY game_date, game_id
-           ) AS prev_assists
+           LAG(assists, 1) OVER player_history AS prev_assists
     FROM season_games
+    WINDOW player_history AS (
+        PARTITION BY player_id
+        ORDER BY game_date, game_id
+    )
 )
 
 SELECT p.player_id,

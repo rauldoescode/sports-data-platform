@@ -22,14 +22,14 @@ ranked_scorers AS (
     FROM player_season_totals
 )
 
-SELECT ts.team_id,
+SELECT rs.team_id,
        t.abbreviation AS team_abbreviation,
-       ts.player_id,
+       rs.player_id,
        p.first_name || ' ' || p.last_name AS player_name,
-       ts.total_points,
-       ts.team_rank
-FROM top_scorers ts
-    JOIN players p ON ts.player_id = p.player_id
-    JOIN teams t ON ts.team_id = t.team_id
-WHERE ts.team_rank <= 5
-ORDER BY t.abbreviation, ts.team_rank;
+       rs.total_points,
+       rs.team_rank
+FROM ranked_scorers rs
+    JOIN players p ON rs.player_id = p.player_id
+    JOIN teams t ON rs.team_id = t.team_id
+WHERE rs.team_rank <= 5
+ORDER BY t.abbreviation, rs.team_rank;

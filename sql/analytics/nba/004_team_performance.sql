@@ -8,9 +8,9 @@ WITH season_games AS (
            away_score
     FROM games
     WHERE season = '2025-26'
-      AND season_type = 'Regular Season'
-      AND home_score IS NOT NULL
-      AND away_score IS NOT NULL
+        AND season_type = 'Regular Season'
+        AND home_score IS NOT NULL
+        AND away_score IS NOT NULL
 ),
      team_games AS (
          SELECT home_team_id AS team_id,
@@ -47,7 +47,7 @@ SELECT tt.team_id,
        ROUND(100.0 * tt.wins / tt.games_played, 2) AS win_pct,
        ROUND(tt.avg_point_diff, 1) AS avg_point_diff
 FROM team_totals tt
-         JOIN teams t ON tt.team_id = t.team_id
+    JOIN teams t ON tt.team_id = t.team_id
 ORDER BY 100.0 * tt.wins / tt.games_played DESC,
          tt.avg_point_diff DESC,
          t.abbreviation;
